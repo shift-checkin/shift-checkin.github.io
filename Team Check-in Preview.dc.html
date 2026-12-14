@@ -988,6 +988,12 @@
                       <button onClick="{{ o.pick }}" style="border:1px solid #8a5a24; background:#fff; height:40px; padding:0 16px; border-radius:10px; cursor:pointer; font-size:13.5px; font-weight:600; color:#8a5a24;" style-hover="background:#8a5a24; color:#fff;">{{ o.label }}</button>
                     </sc-for>
                   </div>
+                  <sc-if value="{{ hlShortOn }}" hint-placeholder-val="{{ true }}">
+                    <div style="display:flex; flex-direction:column; gap:8px; padding-top:10px; border-top:1px solid #f0d9b8;">
+                      <div style="font-size:12.5px; color:#8a5a24; line-height:1.55; text-wrap:pretty;">Agreed a shorter day with your Pod Lead or Manager? Send it as worked, without leave. The shortfall is written on the day for the Pod Lead to see.</div>
+                      <button onClick="{{ onShortOk }}" style="align-self:flex-start; border:1px solid #0F1B2D; background:#0F1B2D; height:40px; padding:0 16px; border-radius:10px; cursor:pointer; font-size:13.5px; font-weight:600; color:#fff;">Send anyway — agreed with Pod Lead / Manager</button>
+                    </div>
+                  </sc-if>
                   <button onClick="{{ onHlCancel }}" style="align-self:flex-start; border:0; background:transparent; padding:0; cursor:pointer; font-size:12.5px; font-weight:600; color:#7a8697; text-decoration:underline;">Cancel</button>
                 </div>
               </sc-if>
@@ -3416,8 +3422,11 @@ class Component extends DCLogic {
     this.setState(Object.assign({ mode: st.open ? "in" : "idle", editId: "", err: "" }, st.owedStash && st.open ? Object.assign({ backDay: "", blPath: "" }, st.owedStash, { owedStash: null }) : {}));
   }
 
-  async logOut(half, halfLeave) {
+  async logOut(half, halfLeave, shortOk) {
     const st = this.state;
+    /* A short day the Pod Lead or Manager has agreed to: the person is warned,
+       says so, and the day goes as Present with the shortfall written on it. */
+    let shortH = 0;
     /* A half day means the other four hours were leave. The code the person
        picked travels with the slip so the Pod Lead does not have to guess. */
     const hlCode = half ? String(halfLeave || st.hlPick || "").toUpperCase() : "";
@@ -3435,6 +3444,7 @@ class Component extends DCLogic {
     const gate = (tIn, tOut, day) => {
       if (half && hlCode) return false;
       const h = hoursBetween(tIn, tOut);
+      if (shortOk && !half) { if (h !== null && h < SPLIT_FULL) shortH = h; return false; }
       if (h === null || h >= SPLIT_FULL) return false;
       this.setState({
         hlAsk: true, hlShort: h, hlDate: day,
@@ -3526,7 +3536,10 @@ class Component extends DCLogic {
         type: half ? "Half day" : "Present",
         halfLeave: hlCode,
         halfPart: hpCode,
-        shift: sh, login: tIn, logout: tOut, backFilled: true, hoursDeclared: true
+        shift: sh, login: tIn, logout: tOut, backFilled: true, hoursDeclared: true,
+      shortDay: shortH ? true : undefined,
+      shortHours: shortH ? Math.round(shortH * 100) / 100 : undefined,
+      note: shortH ? ("Short day (" + fmtHours(shortH) + ") \u2014 agreed with Pod Lead / Manager." + (common.note ? " " + common.note : "")) : common.note,
       }));
       await this.stampLogout(day, tIn, tOut, sh);
       this.finishBack({ mode: "done", alerts: "", note: "", q: {}, qc: "", oAsg: "", oInt: "", oMgmt: "", dq: [], sy: [], draftAt: "", trLearn: "", trNotes: "", trChall: "", blIn: "", blOut: "", soErr: "" });
@@ -3582,7 +3595,10 @@ class Component extends DCLogic {
       halfPart: hpCode,
       shift: shNow,
       login: st.open.login,
-      logout: outT
+      logout: outT,
+      shortDay: shortH ? true : undefined,
+      shortHours: shortH ? Math.round(shortH * 100) / 100 : undefined,
+      note: shortH ? ("Short day (" + fmtHours(shortH) + ") \u2014 agreed with Pod Lead / Manager." + (common.note ? " " + common.note : "")) : common.note,
     }));
     const stamped = await this.stampLogout(st.open.date, st.open.login, outT, shNow);
     this.setState({
@@ -5802,6 +5818,13 @@ class Component extends DCLogic {
         ? "You were logged in for " + fmtHours(st.hlShort) + " on " + prettyDate(st.hlDate || dts.today) + ". Those hours count as production; the rest of the day has to come off one of these balances. Nothing is sent until you pick."
         : "Pick one and the day is sent straight away. Half a day comes off that balance, so your leave figures stay right.",
       onHlCancel: () => this.setState({ hlAsk: false, hlShort: 0, hpPick: "" }),
+      hlShortOn: !!st.hlShort,
+      onShortOk: () => {
+        const ok = window.confirm("SHORTER DAY\n\nYou were logged in for " + fmtHours(st.hlShort) + ", not a full eight. Send it only if your Pod Lead or Manager has agreed to it.\n\nOK = send it as worked, marked as a short day. Cancel = go back.");
+        if (!ok) return;
+        this.setState({ hlAsk: false, hlShort: 0, err: "" });
+        setTimeout(() => this.logOut(false, "", true), 0);
+      },
       hlOpts: [["SL", "Sick Leave"], ["PL", "Annual Leave"], ["CO", "Compoff"]].map(o => ({
         label: o[1],
         pick: () => { this.setState({ hlPick: o[0], hlAsk: false, hlShort: 0, err: "" }); setTimeout(() => this.logOut(true, o[0]), 0); }
